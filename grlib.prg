@@ -332,6 +332,145 @@ HB_FUNC(PUTPIXELFAST){
    }
 }
 
+/* PutRowFast( bitmap, y, cLinha, cPaleta )
+   cLinha: 256 bytes com o indice da cor; cPaleta: 32 cores de 4 bytes */
+HB_FUNC(PUTROWFAST){
+   BITMAP *bmp = (BITMAP *) hb_parnl(1);
+   int y = hb_parni(2), x;
+   const unsigned char *src = (const unsigned char *) hb_parc(3);
+   const unsigned int *pal = (const unsigned int *) hb_parc(4);
+
+   if( bmp == NULL || src == NULL || pal == NULL || hb_parclen(3) < 256 || hb_parclen(4) < 128 )
+      return;
+
+   switch( bitmap_color_depth( bmp ) )
+   {
+      case 15:
+      case 16:
+         for( x = 0; x < 256; x++ )
+            ((unsigned short *) bmp->line[y])[x] = (unsigned short) pal[ src[x] & 31 ];
+         break;
+      case 32:
+         for( x = 0; x < 256; x++ )
+            ((unsigned int *) bmp->line[y])[x] = pal[ src[x] & 31 ];
+         break;
+      default:
+         for( x = 0; x < 256; x++ )
+            putpixel( bmp, x, y, pal[ src[x] & 31 ] );
+         break;
+   }
+}
+
+/* Som: um sample circular que a Allegro toca em laco. O emulador escreve logo a
+   frente do ponto de leitura, e o resto do circulo fica com o ultimo valor: se o
+   jogo parar (menu, janela sem foco), o som so silencia. */
+#define SOM_ANEL  16384   /* potencia de dois */
+#define SOM_MASC  ( SOM_ANEL - 1 )
+#define SOM_FOLGA 1500    /* distancia inicial entre escrita e leitura */
+#define SOM_MAXIMO 5000   /* acima disso o atraso seria audivel */
+
+static SAMPLE *s_anel = NULL;
+static int s_voz = -1;
+static unsigned int s_escrita, s_leitura;   /* contam sem dar a volta */
+static unsigned short s_ultima;
+static int s_falhas = 0;
+
+/* Atualiza a leitura e retorna quantas amostras estao prontas a frente dela */
+static int som_fila( void )
+{
+   int nPos = voice_get_position( s_voz );
+   if( nPos >= 0 )
+      s_leitura += ( (unsigned int) nPos - s_leitura ) & SOM_MASC;
+   return (int) ( s_escrita - s_leitura );
+}
+
+static void som_silencio( void )
+{
+   unsigned short *p = (unsigned short *) s_anel->data;
+   unsigned int i;
+   for( i = s_escrita; i != s_leitura + SOM_ANEL; i++ )
+      p[ i & SOM_MASC ] = s_ultima;
+}
+
+/* NES_SoundOpen( nTaxa ) -> .T. se ha som */
+HB_FUNC(NES_SOUNDOPEN){
+   static int s_instalado = 0;
+   if( ! s_instalado )
+      s_instalado = install_sound( DIGI_AUTODETECT, MIDI_NONE, NULL ) == 0 ? 1 : -1;
+   if( s_instalado == 1 && s_voz < 0 )
+   {
+      s_anel = create_sample( 16, FALSE, hb_parni(1), SOM_ANEL );
+      if( s_anel != NULL )
+         s_voz = allocate_voice( s_anel );
+      if( s_voz >= 0 )
+      {
+         s_leitura = 0;
+         s_ultima = 32768;
+         s_falhas = 0;
+         for( s_escrita = 0; s_escrita < SOM_ANEL; s_escrita++ )
+            ( (unsigned short *) s_anel->data )[ s_escrita ] = s_ultima;
+         s_escrita = SOM_FOLGA;
+         voice_set_playmode( s_voz, PLAYMODE_LOOP );
+         voice_set_volume( s_voz, 255 );
+         voice_start( s_voz );
+      }
+      else if( s_anel != NULL )
+      {
+         destroy_sample( s_anel );
+         s_anel = NULL;
+      }
+   }
+   hb_retl( s_voz >= 0 );
+}
+
+HB_FUNC(NES_SOUNDCLOSE){
+   if( s_voz >= 0 )
+   {
+      deallocate_voice( s_voz );
+      destroy_sample( s_anel );
+      s_voz = -1;
+      s_anel = NULL;
+   }
+}
+
+/* NES_SoundPut( aAmostras, nQuantas ) -> amostras prontas, para ajustar a taxa */
+HB_FUNC(NES_SOUNDPUT){
+   PHB_ITEM pArray = hb_param( 1, HB_IT_ARRAY );
+   int i, nFila = 0, n = hb_parni(2);
+   if( s_voz >= 0 && pArray != NULL )
+   {
+      unsigned short *p = (unsigned short *) s_anel->data;
+      nFila = som_fila();
+      if( nFila <= 0 || nFila > SOM_MAXIMO )
+      {
+         /* a leitura passou da escrita: recomeca um pouco a frente */
+         s_falhas++;
+         s_escrita = s_leitura + SOM_FOLGA;
+         nFila = SOM_FOLGA;
+      }
+      for( i = 1; i <= n && nFila < SOM_ANEL / 2; i++, nFila++ )
+      {
+         int v = (int) hb_arrayGetND( pArray, i );
+         if( v > 32767 ) v = 32767;
+         else if( v < -32768 ) v = -32768;
+         s_ultima = (unsigned short) ( v + 32768 );
+         p[ s_escrita++ & SOM_MASC ] = s_ultima;
+      }
+      som_silencio();
+   }
+   hb_retni( nFila );
+}
+
+/* Quantas vezes o som faltou desde a abertura */
+HB_FUNC(NES_SOUNDMISS){
+   hb_retni( s_falhas );
+}
+
+/* Devolve o processador por alguns milissegundos */
+HB_FUNC(NES_REST){
+   rest( hb_parni(1) );
+}
+
 HB_FUNC(GETPIXEL){
    hb_retnl((HB_ULONG)getpixel((BITMAP *)hb_parnl(1),hb_parnl(2),hb_parnl(3)));
 }

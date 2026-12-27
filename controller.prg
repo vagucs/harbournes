@@ -144,12 +144,18 @@ function PadDebugLine( cLabel, oPad )
 procedure ShowNesControls()
    @ 32, 2 say "Controles P1: Z=A  X=B  Enter=Start  Shift=Select  Setas=Dir"
    @ 33, 2 say "Controles P2: Num1=A Num3=B Num0=Start Num.=Select Num8/4/2/6=Dir"
-   @ 34, 2 say "F9/F10=fast-forward skip (0=off, pula render)   ESC=sair"
+   @ 34, 2 say "F2=Salvar  F3=Restaurar  F4=Trocar slot (1 a 5)  F9/F10=Acelerar -/+  ESC=Voltar para esta lista"
 
 procedure ShowEmuStatsPanel()
    @  2, 97 say "Frame:   0"
    @  3, 97 say "CPU  :   0"
    @  4, 97 say "Skip :   0"
+   @ 12, 97 say "F2  Salvar"
+   @ 13, 97 say "F3  Restaurar"
+   @ 14, 97 say "F4  Trocar slot"
+   @ 15, 97 say "F9  Skip -"
+   @ 16, 97 say "F10 Skip +"
+   @ 17, 97 say "ESC Voltar ao menu"
 
 function NES_ToggleDebugKey()
    local lNow := AllegKeyDown( 88 )  // KEY_F12 (Allegro)

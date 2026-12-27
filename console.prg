@@ -18,169 +18,114 @@ vagucs@bol.com.br
 #include "common.ch"
 #include "hbclass.ch"
 
+// Mudar a versao sempre que NES_CoreState mudar
+#define ESTADO_MARCA  "HBNES"
+#define ESTADO_VERSAO 1
+
+// Junta cartucho, controles e telas. A emulacao fica em nescore.prg e nescpu.prg
 CREATE CLASS Console
-	VAR CPU         INIT Nil
-	VAR APU         INIT Nil
-	VAR PPU         INIT Nil
-	VAR Cartridge   INIT Nil
-	VAR Controller1 INIT Nil
-	VAR Controller2 INIT Nil
-	VAR Mapper      INIT Nil
-	VAR RAM         INIT ''
-	
-	METHOD NEW(path)
-	METHOD Reset()
-	METHOD Step()
-	METHOD StepFast()
-	METHOD StepFrame()
-	METHOD StepFrameFast()
-	METHOD StepSeconds(seconds)
-	METHOD Buffer()
-	METHOD BackgroundColor()
-	METHOD SetButtons1(buttons)
-	METHOD SetButtons2(buttons)
-	METHOD SetAudioChannel(channel)
-	METHOD SetAudioSampleRate(sampleRate)
+   VAR Cartridge   INIT Nil
+   VAR Controller1 INIT Nil
+   VAR Controller2 INIT Nil
+   VAR Frame       INIT 0    // frames emulados
+   VAR front                 // imagem pronta
+   VAR back                  // imagem sendo desenhada
+
+   METHOD New(path)
+   METHOD StepFrame()
+   METHOD StepFrameFast()
+   METHOD Buffer()
+   METHOD SetButtons1(buttons)
+   METHOD SetButtons2(buttons)
+   METHOD SaveState(cFile)
+   METHOD LoadState(cFile)
+   METHOD Close()
 END CLASS
 
 METHOD New(path) CLASS Console
 
-	::cartridge := LoadNESFile(path)
-	
-	::RAM := aAloc(0,2048)
-	
-	//::RAM := repl(chr(0),2048)
-
-	::controller1 := Controller():New()
-	::controller2 := Controller():New()
-	
-	//console := Console{
-	//	nil, nil, nil, cartridge, controller1, controller2, nil, ram}
-	
-	if ::cartridge:Mapper=0
-	   ::Mapper := Mapper2():New(@::cartridge)
-	elseif ::cartridge:Mapper=1
-	   ::Mapper := Mapper1():New(@::cartridge)
-	elseif ::cartridge:Mapper=2
-	   ::Mapper := Mapper2():New(@::cartridge)
-	elseif ::cartridge:Mapper=4
-	   ::Mapper := Mapper4():New(@::cartridge,@self)
-	elseif ::cartridge:Mapper=7
-	   ::Mapper := Mapper7():New(@::cartridge)
+   ::Cartridge   := LoadNESFile(path)
+   if valtype(::Cartridge) != "O"
+      // arquivo invalido ou mapper nao suportado
+      ::Cartridge := nil
+      return Self
    end if
+   ::Controller1 := Controller():New()
+   ::Controller2 := Controller():New()
+   ::front := Image():New(0,0,256,240)
+   ::back  := Image():New(0,0,256,240)
 
-	//::Mapper = ::cartridge:Mapper
-	::CPU = CPU():New(@self)
-	::APU = APU():New(@self)
-	::PPU = PPU():New(@self)
-	return Self
+   NES_CoreInit( ::Cartridge, ::Controller1, ::Controller2 )
 
-METHOD Reset() CLASS Console
-	::CPU:Reset()
+   return Self
 
-METHOD Step() CLASS Console
-   local i, ppuCycles, cpuCycles
-
-	cpuCycles := ::CPU:Step()
-	ppuCycles := cpuCycles * 3
-
-#ifdef OTIMIZADO
-   if ::PPU:flagShowBackground == 0 .and. ::PPU:flagShowSprites == 0
-      ::PPU:AdvanceCycles( ppuCycles )
-   else
-      for i := 1 to ppuCycles
-         ::PPU:Step()
-         ::Mapper:Step()
-      next
-   end if
-#else
-   for i := 1 to ppuCycles
-      ::PPU:Step()
-      ::Mapper:Step()
-   next
-#endif
-
-	//for i := 0 to  cpuCycles-1
-		//::APU:Step()
-	//next
-
-	return cpuCycles
-
-METHOD StepFast() CLASS Console
-   local i, ppuCycles, cpuCycles
-
-   cpuCycles := ::CPU:Step()
-   ppuCycles := cpuCycles * 3
-
-#ifdef OTIMIZADO
-   for i := 1 to ppuCycles
-      ::PPU:FastStep()
-      ::Mapper:Step()
-   next
-#else
-   for i := 1 to ppuCycles
-      ::PPU:Step()
-      ::Mapper:Step()
-   next
-#endif
-
-   return cpuCycles
-
+// Emula e desenha um frame. Retorna os ciclos de CPU
 METHOD StepFrame() CLASS Console
-   local cpuCycles := 0, frame
+   local cpuCycles, tmp
 
-   frame := ::PPU:Frame
-   do while frame == ::PPU:Frame
-      cpuCycles += ::Step()
-   enddo
+   cpuCycles := NES_CoreFrame( ::back:Buffer, .t. )
+   tmp     := ::front
+   ::front := ::back
+   ::back  := tmp
+   ::Frame++
+
    return cpuCycles
 
+// Emula um frame sem desenhar
 METHOD StepFrameFast() CLASS Console
-   local cpuCycles := 0, frame
-
-   frame := ::PPU:Frame
-   do while frame == ::PPU:Frame
-      cpuCycles += ::StepFast()
-   enddo
+   local cpuCycles := NES_CoreFrame( ::back:Buffer, .f. )
+   ::Frame++
    return cpuCycles
-
-METHOD StepSeconds(seconds) CLASS Console
-	cycles := CPUFrequency * seconds
-	do while cycles > 0
-		cycles -= ::Step()
-	enddo
 
 METHOD Buffer() CLASS Console
-	return ::PPU:front
-
-METHOD BackgroundColor() CLASS Console
-   x=Palette[::PPU:readPalette(0) % 64]
-   //clog("LER BK COLOR: ",x)
-	return x
+   return ::front:Buffer
 
 METHOD SetButtons1(buttons) CLASS Console
-	::Controller1:SetButtons(buttons)
+   ::Controller1:SetButtons(buttons)
+   return nil
 
 METHOD SetButtons2(buttons) CLASS Console
-	::Controller2:SetButtons(buttons)
+   ::Controller2:SetButtons(buttons)
+   return nil
 
-METHOD SetAudioChannel(channel) CLASS Console
-	::APU:channel = channel
+// Grava o jogo inteiro. Retorna .T. se conseguiu
+METHOD SaveState(cFile) CLASS Console
+   return hb_memowrit( cFile, hb_serialize( { ESTADO_MARCA, ESTADO_VERSAO, ::Cartridge:Crc, ::Frame, ;
+      { ::Controller1:index, ::Controller1:strobe, ::Controller2:index, ::Controller2:strobe }, ;
+      NES_CoreState() } ) )
 
-METHOD SetAudioSampleRate(sampleRate) CLASS Console
-	if sampleRate != 0
-		// Convert samples per second to cpu steps per sample
-		::APU:sampleRate = CPUFrequency / sampleRate
-		// Initialize filters
-		/*
-		   ::APU:filterChain = FilterChain{
-			HighPassFilter(float32(sampleRate), 90),
-			HighPassFilter(float32(sampleRate), 440),
-			LowPassFilter(float32(sampleRate), 14000),
-		*/
-	else
-		::APU:filterChain = nil
-	end if
+// Retorna "" ou o motivo de nao ter restaurado; nesse caso o jogo segue como estava
+METHOD LoadState(cFile) CLASS Console
+   local a
+
+   if ! file( cFile )
+      return "Slot vazio"
+   end if
+   a := hb_deserialize( hb_memoread( cFile ) )
+   if valtype( a ) != "A" .or. len( a ) != 6 .or. valtype( a[1] ) != "C" .or. ! ( a[1] == ESTADO_MARCA )
+      return "Arquivo invalido"
+   end if
+   if a[2] != ESTADO_VERSAO
+      return "Versao diferente"
+   end if
+   if a[3] != ::Cartridge:Crc
+      return "Salvo de outra ROM"
+   end if
+
+   ::Frame := a[4]
+   ::Controller1:index  := a[5][1]
+   ::Controller1:strobe := a[5][2]
+   ::Controller2:index  := a[5][3]
+   ::Controller2:strobe := a[5][4]
+   NES_CoreRestore( a[6] )
+
+   return ""
+
+// Devolve a memoria das telas
+METHOD Close() CLASS Console
+   _destroy_bitmap( ::front:Buffer )
+   _destroy_bitmap( ::back:Buffer )
+   return nil
 
 procedure aAloc(xC,xS)
 local aRet

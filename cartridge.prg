@@ -21,6 +21,8 @@ CREATE CLASS Cartridge
 	VAR Mapper  init 0   // mapper type
 	VAR Mirror  init 0   // mirroring mode
 	VAR Battery init 0   // battery present
+	VAR ChrRam  init .f. // CHR gravavel (cartucho sem CHR-ROM)
+	VAR Crc     init 0   // identifica a ROM nos jogos salvos
 	METHOD New(prg, chr , mapper, mirror, battery)
 END CLASS
 

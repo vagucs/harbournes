@@ -64,9 +64,18 @@ end if
 // mapper type
 mapper1 := (header:Control1 >> 4)
 mapper2 := (header:Control2 >> 4)
+// ROMs antigas trazem texto ("DiskDude!") no fim do header: ignora o nibble alto
+if substr(xHeader,13,4) != repl(chr(0),4)
+   mapper2 := 0
+end if
 mapper  := (mapper1 | (mapper2 << 4))
 
 ? "Mapper: ",mapper
+if ascan({0,1,2,4,7,15,23},mapper) == 0
+   alert("Mapper "+alltrim(str(mapper))+" nao suportado")
+   fclose(file)
+   return nil
+end if
 
 // mirroring type
 mirror1 := (header:Control1 & 1)
@@ -141,5 +150,9 @@ fclose(h)
 */
 
 // success
-return Cartridge():New(prg, chr, mapper, mirror, battery)
+cart := Cartridge():New(prg, chr, mapper, mirror, battery)
+cart:ChrRam := header:NumCHR == 0
+cart:Crc := hb_crc32(vchr, hb_crc32(vprg))
+fclose(file)
+return cart
 

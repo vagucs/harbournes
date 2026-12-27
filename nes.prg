@@ -15,7 +15,21 @@ vagucs@bol.com.br
 #define XHB_BITOP // Habilita das operações | & ^^
 
 #include "nesopt.ch"
+
+#define SOM_TAXA 44100
+#define SOM_ALVO 2200
+
+// teclas da Allegro
+#define TECLA_F2  48
+#define TECLA_F3  49
+#define TECLA_F4  50
+#define TECLA_ESC 59
+
+#define SLOTS 5
+
 #include "xhb.ch"
+
+static sSlot := 1
 
 procedure main(file)
 
@@ -58,22 +72,68 @@ gr_setmode(40,120)
 
 set color to n/w,gr+/b
 
+// Com um parametro o jogo abre direto. ESC no jogo sempre volta para a lista
+if !empty(file)
+   load_rom(file)
+end if
+MenuRoms()
+
+// Lista os .nes do diretorio atual ate escolherem "Sair"
+procedure MenuRoms()
+local aRoms, aNomes, aItem, nResp, nIni := 1, nAlt, nBase, xW
+
 do while .t.
-   xW=gr_openwin(5,5,11,25,'HBNES',,.f.,,)
-   nOp={"Start ROM","View memory","About","Quit"}
-   nResp=achoice(7,7,10,23,nOp)
+   aRoms := {}
+   for each aItem in directory("*.nes")
+      aadd(aRoms, aItem[1])
+   next
+   asort(aRoms,,,{|x,y| upper(x) < upper(y)})
+
+   aNomes := {}
+   for each aItem in aRoms
+      aadd(aNomes, padr(aItem, 40))
+   next
+   if empty(aRoms)
+      alert("Nenhum arquivo .nes neste diretorio")
+   end if
+   aadd(aNomes, padr("<Sobre>", 40))
+   aadd(aNomes, padr("<Sair>", 40))
+
+   set color to n/w,gr+/b
+   set cursor off
+   LimpaTeclado()
+   nAlt  := min(len(aNomes), 26)
+   nBase := 5 + nAlt
+   xW := gr_openwin(3,37,nBase,82,'HBNES - escolha o jogo',,.f.,,)
+   ShowNesControls()
+   nIni := min(nIni, len(aNomes))
+   nResp := achoice(5,39,4+nAlt,79,aNomes,.t.,,nIni)
+   set color to w/n
+   gr_closewin(xW)
+
+   if nResp > 0
+      nIni := nResp
+   end if
    do case
-      case nResp=1
-         load_rom(file)
-      case nResp=2
-         /* TODO */
-      case nResp=3
+      case nResp = 0
+         // ESC no menu nao faz nada, para nao fechar sem querer ao sair do jogo
+      case nResp <= len(aRoms)
+         load_rom(aRoms[nResp])
+      case nResp = len(aRoms) + 1
          alert("NES Emulation test;in Harbour.;;By vagucs;;www.vagucs.com.br;;vagucs@bol.com.br")
-      case nResp=4
+      otherwise
          quit
    end case
-   gr_closewin(xW)
 enddo
+
+// Descarta o que foi digitado durante o jogo e espera soltarem o ESC
+procedure LimpaTeclado()
+   do while AllegKeyDown( TECLA_ESC )
+      NES_Rest( 10 )
+   end do
+   do while inkey() != 0
+   end do
+return
 
 /*    START_PUB_VAR -> Start public variables    */
 procedure start_pub_var
@@ -166,52 +226,64 @@ set color to w/n
 clear
 ? "Criando console virtual"
 hNes=Console():New(cFilename)
+if hNes:Cartridge == nil
+   alert("Nao foi possivel abrir "+cFilename)
+   clear
+   return
+end if
 
-//? "----- CHR"
-//xStr=left(hNes:Mapper:Cartridge:CHR,16)
-
-//xV=""
-//for i=1 to 16
-//   xV+=hb_numtohex((hNes:Mapper:Cartridge:CHR[i]),2)+" "
-//next
-//xV+=" - "+xStr
-//? xV
-//? "----- PRG"
-//xStr=left(hNes:Mapper:Cartridge:PRG,16)
-
-//xV=""
-//for i=1 to 16
-//   xV+=hb_numtohex((hNes:Mapper:Cartridge:PRG[i]),2)+" "
-//next
-//xV+=" - "+xStr
-//? xV
-
-//xStr=left(hNes:Mapper:Cartridge:PRG,16)
-
-//hNes:Reset()
-? '-------------------------------'
-ShowNesControls()
-? "Press a key to start emulation."
-INKEY(0)
 clear
-ShowNesControls()
 ShowEmuStatsPanel()
+MostraSlot(cFilename)
 
-//hNes:PPU:Reset()
-
-lRun=.t.
 set cursor off
 uf=0
 xCPU=0
 lQuit=.f.
+lF2=.f.
+lF3=.f.
+lF4=.f.
+nMsg=0
+lSom=NES_SoundOpen( SOM_TAXA )
+nProx=hb_milliseconds()
+nIni=nProx
+nFps=0
 do while .t.
 
    //NES_ToggleDebugKey()
    //ShowPadDebug( hNes )
 
-#ifdef OTIMIZADO
    aInput := ReadNesInput()
    NES_AdjustFrameSkip( aInput )
+
+   // so age quando a tecla desce, e sempre entre dois frames
+   lTecla := AllegKeyDown( TECLA_F2 )
+   if lTecla .and. ! lF2
+      Mensagem( iif( hNes:SaveState( ArqSlot( cFilename ) ), "Jogo salvo", "Erro ao salvar" ) )
+      MostraSlot( cFilename )
+      nMsg := uf + 120
+   end if
+   lF2 := lTecla
+
+   lTecla := AllegKeyDown( TECLA_F3 )
+   if lTecla .and. ! lF3
+      cErro := hNes:LoadState( ArqSlot( cFilename ) )
+      Mensagem( iif( empty( cErro ), "Jogo restaurado", cErro ) )
+      nMsg := uf + 120
+   end if
+   lF3 := lTecla
+
+   lTecla := AllegKeyDown( TECLA_F4 )
+   if lTecla .and. ! lF4
+      sSlot := iif( sSlot == SLOTS, 1, sSlot + 1 )
+      MostraSlot( cFilename )
+   end if
+   lF4 := lTecla
+
+   if nMsg > 0 .and. uf >= nMsg
+      Mensagem( "" )
+      nMsg := 0
+   end if
 
    for i := 1 to FrameSkipCount()
       if i > 1
@@ -228,80 +300,74 @@ do while .t.
       else
          xCPu += hNes:StepFrame()
       end if
+      if lSom .and. i = FrameSkipCount()
+         // no modo acelerado so o ultimo frame de cada volta e ouvido
+         AjustaSom( NES_SoundPut( NES_ApuBuffer(), NES_ApuCount() ) )
+      end if
    next
 
    if lQuit
       exit
    end if
 
-   if hNes:PPU:Frame # uf
-      uf := hNes:PPU:Frame
-      _stretch_sprite( _get_buffer(), hNes:PPU:front:Buffer(), 0, 0, 256 * 3, 240 * 3 )
-      if hNes:PPU:Frame % 10 = 0
-         @ 2, 97 say "Frame: " + str( uf )
-         @ 3, 97 say "CPU  : " + str( xCpu )
-         @ 4, 97 say "Skip : " + str( GetFrameSkip() )
-         @ 5, 97 say "F10 +SKip"
-         @ 6, 97 say "F9 -Skip"
-      end if
+   _stretch_sprite( _get_buffer(), hNes:Buffer(), 0, 0, 256 * 3, 240 * 3 )
+
+   uf++
+   if uf % 30 = 0
+      nFps := 30000 / max( hb_milliseconds() - nIni, 1 )
+      nIni := hb_milliseconds()
+      @ 2, 97 say "Frame: " + str( hNes:Frame )
+      @ 3, 97 say "CPU  : " + str( xCpu / 30 )
+      @ 4, 97 say "Skip : " + str( GetFrameSkip() )
+      @ 5, 97 say "FPS  : " + str( nFps, 6, 1 )
       xCpu := 0
    end if
-#else
-   hNes:SetButtons1( ReadNesKeyboard() )
-   hNes:SetButtons2( ReadNesKeyboard2() )
-   if NES_EscapePressed()
-      exit
-   end if
-   xCPu++
-   if hNes:PPU:Frame#uf .and. hNes:PPU:ScanLine=0
-      uf=hNes:PPU:Frame
-      @ 2,97 say "Frame: "+str(uf)
-      @ 3,97 say "CPU  : "+str(xCpu)
-      xCpu  =0
-   end if
-   hNes:Step()
-#endif
 
-   //hNes:CPU:PrintInstruction()
-   //inkey(0)
-
-   if !lRun
-      tk=inkey()
-      if chr(tk)$'Rr'
-         lRun=.t.
-      end if
-      if chr(tk)$'Dd'
-         nH=fcreate("ram.bin")
-         fwrite(nH,hNes:Ram,len(hNes:Ram))
-         fclose(nH)                                 
-         nH=fcreate("prg.bin")
-         fwrite(nH,hNes:Cartridge:PRG,len(hNes:Cartridge:PRG))
-         fclose(nH)                                 
-         nH=fcreate("chr.bin")
-         fwrite(nH,hNes:Cartridge:CHR,len(hNes:Cartridge:CHR))
-         fclose(nH)     
-         alert("Dumped RAM, PRG and CHR")                            
-      end if
-      if chr(tk)$'Pp'
-         clear
-         y=0
-         x=0
-         clear
-         for i=1 to len(pallete)-1
-            sp=_create_bitmap(16,16)
-            gr_clear_to_color(sp,makecol(pallete[i,1],pallete[i,2],pallete[i,3]))
-            _draw_sprite(_get_buffer(),sp,y,x)
-            y+=16
-            if y>240
-               y=0
-               x+=16
-            end if
-         next
-         inkey(0)
-      end if
-      if chr(tk)$'Aa'
-         hNes:PPU:CHRView()
-      end if
-   end if
+   nProx := EsperaFrame( nProx )
 
 enddo
+NES_SoundClose()
+hNes:Close()
+set color to w/n
+clear
+// a imagem do jogo passa do fim da area de texto
+gr_clear_to_color(_get_buffer(), 0)
+
+// Arquivo do slot atual, ao lado da ROM: MARIO.NES -> MARIO.sv1 a MARIO.sv5
+function ArqSlot( cRom )
+return hb_FNameExtSet( cRom, ".sv" + hb_ntos( sSlot ) )
+
+procedure MostraSlot( cRom )
+   local a := directory( ArqSlot( cRom ) )
+   @ 7, 97 say "Slot : " + hb_ntos( sSlot ) + " de " + hb_ntos( SLOTS )
+   @ 8, 97 say padr( iif( empty( a ), "(vazio)", dtoc( a[1][3] ) + " " + left( a[1][4], 5 ) ), 22 )
+return
+
+procedure Mensagem( cTexto )
+   @ 10, 97 say padr( cTexto, 22 )
+return
+
+// Segura o jogo em 60 quadros por segundo (NTSC: 60,0988).
+// nProx e a hora em que o proximo quadro comeca, em milissegundos com fracao
+function EsperaFrame( nProx )
+   local nFalta
+   nProx += 1000 / 60.0988
+   nFalta := nProx - hb_milliseconds()
+   if nFalta < -100
+      // atrasou demais: recomeca daqui em vez de correr para recuperar
+      return hb_milliseconds()
+   end if
+   do while nFalta > 0
+      if nFalta > 2
+         NES_Rest( 1 )
+      end if
+      nFalta := nProx - hb_milliseconds()
+   end do
+return nProx
+
+// O relogio do jogo e o da placa de som nunca batem exatamente. Muda a taxa em ate
+// 0,5%, o que nao se ouve, para a fila ficar sempre perto de SOM_ALVO amostras.
+procedure AjustaSom( nFila )
+   local n := ( SOM_ALVO - nFila ) / SOM_ALVO
+   NES_ApuRate( SOM_TAXA * ( 1 + 0.005 * Max( -1, Min( 1, n ) ) ) )
+return
