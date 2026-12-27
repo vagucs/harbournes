@@ -71,7 +71,7 @@ end if
 mapper  := (mapper1 | (mapper2 << 4))
 
 ? "Mapper: ",mapper
-if ascan({0,1,2,4,7,15,23},mapper) == 0
+if ascan({0,1,2,4,5,7,15,23},mapper) == 0
    alert("Mapper "+alltrim(str(mapper))+" nao suportado")
    fclose(file)
    return nil

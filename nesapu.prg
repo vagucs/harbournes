@@ -31,6 +31,8 @@ O tempo e contado em pontos da PPU desde o inicio do frame (3 por ciclo de CPU).
 #define PESO_TRI    278.8
 #define PESO_RUIDO  161.9
 #define PESO_DMC    109.8
+// o PCM do MMC5 tem 8 bits e chega ao dobro do volume do DMC
+#define PESO_PCM    109.8
 
 // posicoes dos canais de pulso e ruido
 #define CH_ON       1    // ligado em 4015
@@ -75,10 +77,13 @@ static sTriTab := { 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, ;
 static sNoTab  := { 4, 8, 16, 32, 64, 96, 128, 160, 202, 254, 380, 508, 762, 1016, 2034, 4068 }
 static sDmcTab := { 428, 380, 340, 320, 286, 254, 226, 214, 190, 160, 142, 128, 106, 84, 72, 54 }
 
+// canais extras do MMC5: dois pulsos e PCM. Saem com a polaridade invertida
+static sMmc5 := .f., sE1, sE2, sPcm
+
 // sequencias do ruido: valor e soma acumulada
 static sNoBit1, sNoSum1, sNoBit2, sNoSum2
 
-function NES_ApuInit( M )
+function NES_ApuInit( M, lMmc5 )
 
    sM := M
    if sNoBit1 == nil
@@ -96,6 +101,13 @@ function NES_ApuInit( M )
    sP2 := NES_NewChannel()
    sNo := NES_NewChannel()
    sP1[ CH_FIRST ] := 1
+   sMmc5 := lMmc5 == .t.
+   sE1 := NES_NewChannel()
+   sE2 := NES_NewChannel()
+   // sem varredura: assim NES_Pulse nunca silencia por causa dela
+   sE1[ CH_SWNEG ] := .t.
+   sE2[ CH_SWNEG ] := .t.
+   sPcm := 0
    sNo[ CH_PERIOD ] := 4
    sNoMode := .f.
    sNoPos := 0
@@ -200,6 +212,13 @@ static procedure NES_ApuSync( nDot )
    do while sSeqDot <= nDot
       NES_Generate( sSeqDot )
       sSeqDot += DOTS_SEQUENCIA
+      if sMmc5
+         // envelope e duracao a 240 Hz fixos
+         NES_Envelope( sE1 )
+         NES_Envelope( sE2 )
+         NES_Length( sE1 )
+         NES_Length( sE2 )
+      endif
       if sFive
          // cinco passos; o quarto nao faz nada
          if sSeqPos != 3
@@ -311,6 +330,7 @@ static procedure NES_Generate( nDot )
    if sDmcLeft == 0 .and. sDmcBits == 0
       v := sDmcLevel * PESO_DMC
    endif
+   v -= sPcm * PESO_PCM
    if sTriLen == 0 .or. sTriCount == 0 .or. sTriPeriod < 2
       v += sTriTab[ Int( sTriPhase ) + 1 ] * PESO_TRI
       aFill( sBuf, v, nFrom, nTo - nFrom + 1 )
@@ -321,8 +341,12 @@ static procedure NES_Generate( nDot )
       NES_Triangle( B, nFrom, nTo, n, i, v )
    endif
 
-   NES_Pulse( sP1, nFrom, nTo )
-   NES_Pulse( sP2, nFrom, nTo )
+   NES_Pulse( sP1, nFrom, nTo, PESO_PULSO )
+   NES_Pulse( sP2, nFrom, nTo, PESO_PULSO )
+   if sMmc5
+      NES_Pulse( sE1, nFrom, nTo, -PESO_PULSO )
+      NES_Pulse( sE2, nFrom, nTo, -PESO_PULSO )
+   endif
    NES_Noise( nFrom, nTo )
    if sDmcLeft > 0 .or. sDmcBits > 0
       NES_Dmc( nFrom, nTo )
@@ -348,14 +372,14 @@ return
 static function NES_Volume( aCh )
 return iif( aCh[ CH_CONST ], aCh[ CH_VOL ], aCh[ CH_DECAY ] )
 
-static procedure NES_Pulse( aCh, nFrom, nTo )
+static procedure NES_Pulse( aCh, nFrom, nTo, nPeso )
    local B := sBuf, i, p, q, s, w, v, u
 
    if aCh[ CH_LEN ] == 0 .or. aCh[ CH_PERIOD ] < 8 .or. ;
       ( ! aCh[ CH_SWNEG ] .and. NES_SweepTarget( aCh ) > 0x7FF )
       return
    endif
-   v := NES_Volume( aCh ) * PESO_PULSO
+   v := NES_Volume( aCh ) * nPeso
    if v == 0
       return
    endif
@@ -569,6 +593,55 @@ function NES_ApuWrite( nAd, value, nDot )
 
 return nil
 
+// 5015
+function NES_ApuXRead( nDot )
+   NES_ApuSync( nDot )
+return iif( sE1[ CH_LEN ] > 0, 1, 0 ) + iif( sE2[ CH_LEN ] > 0, 2, 0 )
+
+// 5000 a 5015
+function NES_ApuXWrite( nAd, value, nDot )
+
+   NES_ApuSync( nDot )
+
+   switch hb_bitAnd( nAd, 0x1F )
+   case 0x00
+      NES_WriteCtrl( sE1, value )
+      exit
+   case 0x02
+      NES_WriteLow( sE1, value )
+      exit
+   case 0x03
+      NES_WriteHigh( sE1, value )
+      exit
+   case 0x04
+      NES_WriteCtrl( sE2, value )
+      exit
+   case 0x06
+      NES_WriteLow( sE2, value )
+      exit
+   case 0x07
+      NES_WriteHigh( sE2, value )
+      exit
+   case 0x11
+      // zero nao muda a saida
+      if value != 0
+         sPcm := value
+      endif
+      exit
+   case 0x15
+      sE1[ CH_ON ] := hb_bitAnd( value, 1 ) != 0
+      sE2[ CH_ON ] := hb_bitAnd( value, 2 ) != 0
+      if ! sE1[ CH_ON ]
+         sE1[ CH_LEN ] := 0
+      endif
+      if ! sE2[ CH_ON ]
+         sE2[ CH_LEN ] := 0
+      endif
+      exit
+   endswitch
+
+return nil
+
 static procedure NES_WriteEnv( aCh, value )
    aCh[ CH_HALT ]  := hb_bitAnd( value, 0x20 ) != 0
    aCh[ CH_CONST ] := hb_bitAnd( value, 0x10 ) != 0
@@ -636,7 +709,8 @@ return { { sNext, sSeqDot, sSeqPos, sFive, sInhibit, sFrameIrq, sDmcIrq, sHpIn, 
          sP1, sP2, sNo, { sNoMode, sNoPos }, ;
          { sTriOn, sTriLen, sTriHalt, sTriReload, sTriCount, sTriStart, sTriPeriod, sTriPhase }, ;
          { sDmcOn, sDmcIrqOn, sDmcLoop, sDmcPeriod, sDmcLevel, sDmcAddr, sDmcSize, ;
-           sDmcPos, sDmcLeft, sDmcByte, sDmcBits, sDmcAcc } }
+           sDmcPos, sDmcLeft, sDmcByte, sDmcBits, sDmcAcc }, ;
+         { sE1, sE2, sPcm } }
 
 function NES_ApuRestore( aSt )
    local a := aSt[1]
@@ -680,6 +754,13 @@ function NES_ApuRestore( aSt )
    sDmcByte   := a[10]
    sDmcBits   := a[11]
    sDmcAcc    := a[12]
+
+   // arquivos antigos nao tem os canais do MMC5
+   if Len( aSt ) >= 8
+      sE1  := aSt[8][1]
+      sE2  := aSt[8][2]
+      sPcm := aSt[8][3]
+   endif
    sCount := 0
 
 return nil

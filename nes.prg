@@ -24,6 +24,7 @@ vagucs@bol.com.br
 #define TECLA_F3  49
 #define TECLA_F4  50
 #define TECLA_ESC 59
+#define TECLA_ENTER 67
 
 #define SLOTS 5
 
@@ -126,13 +127,13 @@ do while .t.
    end case
 enddo
 
-// Descarta o que foi digitado durante o jogo e espera soltarem o ESC
+// Descarta o que foi digitado durante o jogo e espera soltarem ESC e Enter
 procedure LimpaTeclado()
-   do while AllegKeyDown( TECLA_ESC )
+   do while AllegKeyDown( TECLA_ESC ) .or. AllegKeyDown( TECLA_ENTER )
       NES_Rest( 10 )
    end do
-   do while inkey() != 0
-   end do
+   NES_KeyClear()
+   clear typeahead
 return
 
 /*    START_PUB_VAR -> Start public variables    */
@@ -310,7 +311,13 @@ do while .t.
       exit
    end if
 
-   _stretch_sprite( _get_buffer(), hNes:Buffer(), 0, 0, 256 * 3, 240 * 3 )
+   // Sem foco o jogo pausa aqui. Desenhar sem foco pode travar a Allegro: a tela
+   // espera o timer enquanto o timer, que redesenha o mouse, espera a tela
+   do while ! NES_Focus()
+      NES_Rest( 20 )
+   end do
+
+   NES_Show( hNes:Buffer(), 256 * 3, 240 * 3 )
 
    uf++
    if uf % 30 = 0

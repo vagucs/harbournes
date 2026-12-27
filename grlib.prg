@@ -466,6 +466,31 @@ HB_FUNC(NES_SOUNDMISS){
    hb_retni( s_falhas );
 }
 
+/* Esvazia o buffer de teclas da Allegro, que o Harbour so le quando pergunta */
+HB_FUNC(NES_KEYCLEAR){
+   clear_keybuf();
+}
+
+/* NES_Focus() -> .T. se a janela do emulador esta em foco */
+#ifdef ALLEGRO_WINDOWS
+extern void * win_get_window( void );
+extern __declspec(dllimport) void * __stdcall GetForegroundWindow( void );
+HB_FUNC(NES_FOCUS){
+   hb_retl( GetForegroundWindow() == win_get_window() );
+}
+#else
+HB_FUNC(NES_FOCUS){
+   hb_retl( 1 );
+}
+#endif
+
+/* Amplia o quadro na tela travando-a uma vez so, e nao a cada linha */
+HB_FUNC(NES_SHOW){
+   acquire_screen();
+   stretch_sprite( screen, (BITMAP *) hb_parnl(1), 0, 0, hb_parni(2), hb_parni(3) );
+   release_screen();
+}
+
 /* Devolve o processador por alguns milissegundos */
 HB_FUNC(NES_REST){
    rest( hb_parni(1) );
